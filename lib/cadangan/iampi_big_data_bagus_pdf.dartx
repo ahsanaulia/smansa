@@ -1,0 +1,418 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'dart:html' as html; 
+import 'dart:convert';
+import 'bigdatadetail_pdf.dart';
+
+class IapimBigData extends StatefulWidget {
+  final dynamic user;
+  final VoidCallback? onBack;
+
+  const IapimBigData({super.key, this.user, this.onBack});
+
+  @override
+  State<IapimBigData> createState() => _IapimBigDataState();
+}
+
+class _IapimBigDataState extends State<IapimBigData> {
+  final _supabase = Supabase.instance.client;
+  final ScrollController _mainScrollController = ScrollController();
+
+  List<dynamic> _pdfData = [];
+  List<dynamic> _alumniData = [];
+  List<dynamic> _newsData = [];
+  
+  // Variabel untuk menampung total data yang sudah di-status_gemini = true
+  int _totalPdfCount = 0;
+  int _totalAlumniCount = 0;
+  int _totalNewsCount = 0;
+
+  List<Map<String, dynamic>> _footerSponsors = [];
+  bool _isLoading = true;
+
+  static const Color midnightEmerald = Color.fromARGB(255, 10, 99, 71);
+  static const Color ivoryWhite = Color(0xFFF9F9F7);
+  static const Color deepBlack = Color(0xFF1A1A1A);
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchHybridBigData();
+    _fetchSponsors();
+  }
+
+  void _launchURL(dynamic urlString) {
+    if (urlString == null || urlString.toString().isEmpty) {
+      _showSnackBar("Tautan tidak tersedia untuk item ini.", isError: true);
+      return;
+    }
+    try {
+      String cleanUrl = urlString.toString().trim();
+      if (!cleanUrl.startsWith('http')) {
+        cleanUrl = 'https://$cleanUrl';
+      }
+      final String encodedUrl = Uri.encodeFull(cleanUrl);
+      html.window.open(encodedUrl, '_blank');
+    } catch (e) {
+      _showSnackBar("Gagal membuka tautan ke browser.", isError: true);
+    }
+  }
+
+  void _showSnackBar(String msg, {bool isError = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg, style: GoogleFonts.poppins()),
+        backgroundColor: isError ? Colors.redAccent : midnightEmerald,
+        behavior: SnackBarBehavior.floating,
+        width: 400,
+      ),
+    );
+  }
+
+  Future<void> _fetchHybridBigData() async {
+    try {
+      setState(() => _isLoading = true);
+      final response = await _supabase.functions.invoke(
+        'get-discovery-summary', 
+        method: HttpMethod.get
+      );
+
+      if (response.status == 200 && response.data != null) {
+        final data = response.data;
+        setState(() {
+          _pdfData = data['pdf_list'] ?? [];
+          _totalPdfCount = data['total_pdf'] ?? 0;
+
+          _alumniData = data['alumni_list'] ?? [];
+          _totalAlumniCount = data['total_alumni'] ?? 0;
+
+          _newsData = data['news_list'] ?? [];
+          _totalNewsCount = data['total_news'] ?? 0;
+
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      setState(() => _isLoading = false);
+      _showSnackBar("Gagal memuat Big Data.", isError: true);
+    }
+  }
+
+  Future<void> _fetchSponsors() async {
+    try {
+      final sponsorData = await _supabase.from('app_sponsors').select().eq('is_active', true).order('priority', ascending: true);
+      setState(() => _footerSponsors = (sponsorData as List).cast<Map<String, dynamic>>());
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    double screenWidth = MediaQuery.of(context).size.width;
+    double sidePadding = screenWidth > 1200 ? 100 : 20;
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: CustomScrollView(
+        controller: _mainScrollController,
+        slivers: [
+          SliverToBoxAdapter(child: _buildWebHeader(sidePadding)),
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: sidePadding, vertical: 40),
+            sliver: _isLoading
+                ? const SliverFillRemaining(child: Center(child: CircularProgressIndicator(color: midnightEmerald)))
+                : SliverToBoxAdapter(
+                    child: screenWidth < 1100 ? _buildMobileLayout() : _buildDesktopLayout(),
+                  ),
+          ),
+          SliverToBoxAdapter(child: _buildFooterSponsors(sidePadding)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopLayout() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // KOLOM KIRI: DIGITAL LIBRARY (SUDAH ADA ISI)
+        Expanded(child: _buildColumn(
+          "DIGITAL LIBRARY", "hunter_pdf", _pdfData, true, 
+          "PERPUSTAKAAN PDF (jurnal ilmiah, skripsi, thesis, disertasi) yang berhubungan dengan IMMIM or IAPIM - Google Indexing Otomatis, Deep Crawling & Validasi AI.",
+          _totalPdfCount
+        )),
+        const SizedBox(width: 40),
+        
+        // KOLOM TENGAH: PERSON IN TOUCH (DIKOSONGKAN)
+        Expanded(child: _buildColumn(
+          "PERSON IN TOUCH", "hunter_alumni", _alumniData, false,
+          "", // <--- KOSONGKAN DULU
+          _totalAlumniCount
+        )),
+        const SizedBox(width: 40),
+        
+        // KOLOM KANAN: ARCHIVE (DIKOSONGKAN)
+        Expanded(child: _buildColumn(
+          "ARCHIVE", "hunter_news", _newsData, false,
+          "", // <--- KOSONGKAN DULU
+          _totalNewsCount
+        )),
+      ],
+    );
+  }
+
+  Widget _buildMobileLayout() {
+    return Column(
+      children: [
+        _buildColumn("DIGITAL LIBRARY", "hunter_pdf", _pdfData, true, "Daftar arsip PDF terkurasi otomatis.", _totalPdfCount),
+        const SizedBox(height: 40),
+        _buildColumn("PERSON IN TOUCH", "hunter_alumni", _alumniData, false, "Data alumni tervalidasi AI.", _totalAlumniCount),
+        const SizedBox(height: 40),
+        _buildColumn("ARCHIVE", "hunter_news", _newsData, false, "Arsip berita eksternal.", _totalNewsCount),
+      ],
+    );
+  }
+
+  Widget _buildColumn(String title, String label, List<dynamic> data, bool isPdf, String description, int totalCount) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader(title, label),
+        const SizedBox(height: 8),
+        
+        // --- AI INSIGHT BOX (Hanya muncul jika description tidak kosong) ---
+        if (description.isNotEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 15),
+            decoration: BoxDecoration(
+              color: const Color.fromARGB(255, 214, 223, 92).withOpacity(0.06),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: midnightEmerald.withOpacity(0.15)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  description,
+                  style: GoogleFonts.poppins(
+                    fontSize: 13, 
+                    color: const Color.fromARGB(255, 10, 7, 134).withOpacity(0.8), 
+                    fontWeight: FontWeight.w500, 
+                    height: 1.4
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.auto_awesome, size: 12, color: midnightEmerald),
+                    const SizedBox(width: 5),
+                    Text(
+                      "Menampilkan 10 data PDF terbaru - dari $totalCount data tervalidasi AI",
+                      style: GoogleFonts.poppins(
+                        fontSize: 10, 
+                        fontWeight: FontWeight.w800, 
+                        color: midnightEmerald
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          )
+        else
+          // Jika deskripsi kosong, kita tetap tampilkan counter kecil agar tetap terlihat canggih
+          Padding(
+            padding: const EdgeInsets.only(bottom: 15),
+            child: Text(
+              "Total Terdeteksi: $totalCount data",
+              style: GoogleFonts.poppins(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey),
+            ),
+          ),
+        
+        if (data.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Text("Belum ada data tervalidasi.", style: TextStyle(color: Colors.grey, fontSize: 12)),
+          )
+        else
+          ...data.map((item) => isPdf ? _buildPdfTile(item) : _buildSimpleTile(item)).toList(),
+      ],
+    );
+  }
+
+  Widget _buildSectionHeader(String title, String label) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(title, style: GoogleFonts.poppins(fontWeight: FontWeight.w900, fontSize: 16, color: deepBlack)),
+            TextButton(
+              onPressed: () {
+                if (label == 'hunter_pdf') {
+                  Navigator.push(context, MaterialPageRoute(builder: (context) => BigDataDetailPdf(title: title, hunterTag: label)));
+                }
+              },
+              child: Text("VIEW ALL →", style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.bold, color: midnightEmerald)),
+            ),
+          ],
+        ),
+        const Divider(thickness: 2, color: deepBlack),
+      ],
+    );
+  }
+
+  Widget _buildPdfTile(dynamic item) {
+    // 1. Parsing Metadata JSON secara aman
+    Map<String, dynamic> metadata = {};
+    try {
+      if (item['metadata'] != null) {
+        if (item['metadata'] is String) {
+          metadata = jsonDecode(item['metadata']);
+        } else if (item['metadata'] is Map) {
+          metadata = item['metadata'];
+        }
+      }
+    } catch (e) {
+      debugPrint("Error parsing metadata: $e");
+    }
+
+    // 2. Ambil nilai dari JSON (Gunakan data mentah sebagai fallback jika JSON kosong)
+    String displayTitle = metadata['judul'] != null && metadata['judul'] != "N/A"
+        ? metadata['judul']
+        : (item['title'] ?? 'Judul tidak terdeteksi');
+
+    String nama = metadata['nama_lengkap'] ?? 'Anonim';
+    String kampus = metadata['kampus'] ?? 'Repository';
+    String tahun = metadata['tahun']?.toString() ?? '-';
+
+    // Format: NAMA LENGKAP - KAMPUS - TAHUN
+    String subtitle = "$nama — $kampus ($tahun)".toUpperCase();
+
+    return InkWell(
+      onTap: () => _launchURL(item['content_url']),
+      mouseCursor: SystemMouseCursors.click,
+      hoverColor: midnightEmerald.withOpacity(0.05),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Colors.black12, width: 0.5)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 2),
+                  child: Icon(Icons.picture_as_pdf, size: 16, color: Color.fromARGB(255, 3, 78, 32)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    displayTitle,
+                    style: GoogleFonts.poppins(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: const Color.fromARGB(255, 10, 10, 10),
+                      height: 1.3,
+                    ),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(Icons.open_in_new, size: 14, color: midnightEmerald),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 25), // Menyejajarkan dengan teks judul
+              child: Text(
+                subtitle,
+                style: GoogleFonts.poppins(
+                  fontSize: 10,
+                  color: midnightEmerald,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSimpleTile(dynamic item) {
+    return InkWell(
+      onTap: () => _launchURL(item['content_url']),
+      mouseCursor: SystemMouseCursors.click,
+      hoverColor: midnightEmerald.withOpacity(0.03),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.black12))),
+        child: Row(
+          children: [
+            Expanded(child: Text("${item['title']}", style: GoogleFonts.poppins(fontSize: 13, color: deepBlack))),
+            const Icon(Icons.link, size: 14, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWebHeader(double padding) {
+    return Container(
+      decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: Colors.black12))),
+      padding: EdgeInsets.symmetric(horizontal: padding, vertical: 25),
+      child: Row(
+        children: [
+          InkWell(
+            onTap: widget.onBack,
+            child: Row(
+              children: [
+                const Icon(Icons.arrow_back_ios_new, color: midnightEmerald, size: 20),
+                const SizedBox(width: 25),
+                Image.asset('assets/image/logoiapim.png', height: 70),
+                const SizedBox(width: 15),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("IAPIM BIG DATA", style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey)),
+                    Text("GATEWAY DISCOVERY", style: GoogleFonts.poppins(fontSize: 32, fontWeight: FontWeight.w900, color: deepBlack, height: 1.0)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+          IconButton(icon: const Icon(Icons.refresh, color: midnightEmerald), onPressed: _fetchHybridBigData, tooltip: "Refresh Data"),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooterSponsors(double padding) {
+    if (_footerSponsors.isEmpty) return const SizedBox(height: 100);
+    return Container(
+      color: ivoryWhite,
+      padding: EdgeInsets.symmetric(vertical: 80, horizontal: padding),
+      child: Column(
+        children: [
+          Text("TRUSTED PARTNERS", style: GoogleFonts.poppins(fontSize: 13, color: Colors.grey, letterSpacing: 4, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 50),
+          Wrap(
+            spacing: 60, runSpacing: 30, alignment: WrapAlignment.center,
+            children: _footerSponsors.map((s) => Opacity(opacity: 0.6, child: Image.network(s['logo_url'], height: 65, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.business, color: Colors.grey)))).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}

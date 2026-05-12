@@ -1,0 +1,10 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "alumni_immim",
+      "request": "launch",
+      "type": "dart"
+    }
+  ]
+}

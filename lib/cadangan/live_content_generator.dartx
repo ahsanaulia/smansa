@@ -1,0 +1,312 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'dart:async';
+import 'dart:math';
+
+// PINDAHKAN WARNA KE LUAR SUPAYA BISA DIAKSES GLOBAL TANPA ERROR
+const Color iapimHypnotGold = Color(0xFFD4AF37);
+const Color iapimDarkGreen = Color.fromARGB(255, 4, 12, 5);
+
+class LiveContentGenerator extends StatefulWidget {
+  final String contentType; 
+  final bool isActive;
+
+  const LiveContentGenerator({
+    super.key,
+    required this.contentType,
+    required this.isActive,
+  });
+
+  @override
+  State<LiveContentGenerator> createState() => _LiveContentGeneratorState();
+}
+
+class _LiveContentGeneratorState extends State<LiveContentGenerator> {
+  final _supabase = Supabase.instance.client;
+  List<Map<String, dynamic>> _dataList = [];
+  
+  // 7 Slot Independen untuk Alumni
+  List<int> _slotIndices = List.generate(7, (index) => index);
+  Timer? _timer;
+  bool _isLoading = true;
+  final Random _random = Random();
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchData();
+  }
+
+  @override
+  void didUpdateWidget(LiveContentGenerator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _startTimer();
+    } else if (!widget.isActive && oldWidget.isActive) {
+      _stopTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    _stopTimer();
+    super.dispose();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    int durationMs = widget.contentType == 'alumni' ? 800 : 1500; 
+
+    _timer = Timer.periodic(Duration(milliseconds: durationMs), (timer) {
+      if (mounted && _dataList.isNotEmpty) {
+        setState(() {
+          if (widget.contentType == 'alumni') {
+            for (int i = 0; i < _slotIndices.length; i++) {
+              if (_random.nextDouble() > 0.3) {
+                _slotIndices[i] = _random.nextInt(_dataList.length);
+              }
+            }
+          } else {
+            _slotIndices[0] = (_slotIndices[0] + 1) % _dataList.length;
+          }
+        });
+      }
+    });
+  }
+
+  void _stopTimer() => _timer?.cancel();
+
+  Future<void> _fetchData() async {
+    try {
+      List<Map<String, dynamic>> fetchedData = [];
+      if (widget.contentType == 'news') {
+        final res = await _supabase.from('news').select('title, image_url, category, url_thumbnail').order('created_at', ascending: false).limit(20);
+        fetchedData = List<Map<String, dynamic>>.from(res);
+      } 
+      else if (widget.contentType == 'karya') {
+        final res = await _supabase.from('saran_alumni').select('isi_saran, picture_url, kategori').eq('is_active', true).order('created_at', ascending: false).limit(20);
+        fetchedData = List<Map<String, dynamic>>.from(res);
+      } 
+      else if (widget.contentType == 'alumni') {
+        final res = await _supabase.from('alumni').select('nama, angkatan, kota').eq('status', 'Approved').limit(500);
+        fetchedData = List<Map<String, dynamic>>.from(res);
+        fetchedData.shuffle(); 
+      }
+
+      if (mounted) {
+        setState(() {
+          _dataList = fetchedData;
+          _isLoading = false;
+          if (widget.isActive) _startTimer();
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedScale(
+      scale: widget.isActive ? 1.0 : 0.9,
+      duration: const Duration(milliseconds: 600),
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 600),
+        opacity: widget.isActive ? 1.0 : 0.0,
+        child: Container(
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: _isLoading 
+                ? const Center(child: CircularProgressIndicator(color: iapimHypnotGold)) 
+                : _buildContentSelector(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContentSelector() {
+    if (_dataList.isEmpty) return _buildEmptyState();
+    if (widget.contentType == 'news') return _buildNewsLayout();
+    if (widget.contentType == 'karya') return _buildKaryaLayout();
+    if (widget.contentType == 'alumni') return _buildAlumniLayout();
+    return const SizedBox();
+  }
+
+  Widget _buildNewsLayout() {
+    final item = _dataList[_slotIndices[0] % _dataList.length];
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 600),
+          child: Image.network(
+            item['url_thumbnail'] ?? item['image_url'] ?? '',
+            key: ValueKey(item['url_thumbnail'] ?? _slotIndices[0]),
+            fit: BoxFit.cover, width: double.infinity, height: double.infinity,
+            errorBuilder: (c, e, s) => Container(color: Colors.black),
+          ),
+        ),
+        _buildGradientOverlay(),
+        _buildBottomText(item['title'] ?? '', "WARTA: ${item['category']?.toUpperCase() ?? 'UMUM'}"),
+      ],
+    );
+  }
+
+  Widget _buildKaryaLayout() {
+    final item = _dataList[_slotIndices[0] % _dataList.length];
+    String saranTeks = item['isi_saran'] ?? 'Berbagi inspirasi...';
+    if (saranTeks.length > 120) saranTeks = "${saranTeks.substring(0, 117)}...";
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 600),
+          child: Image.network(
+            item['picture_url'] ?? '', 
+            key: ValueKey(item['picture_url'] ?? _slotIndices[0]),
+            fit: BoxFit.cover, width: double.infinity, height: double.infinity,
+            errorBuilder: (c, e, s) => Container(color: Colors.black45)
+          ),
+        ),
+        _buildGradientOverlay(),
+        _buildBottomText(saranTeks, "KARYA & INSPIRASI ALUMNI"),
+      ],
+    );
+  }
+
+  Widget _buildAlumniLayout() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double panggungHeight = constraints.maxHeight;
+        return Container(
+          width: double.infinity,
+          height: panggungHeight,
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment.center,
+              radius: 1.2,
+              colors: [Color.fromARGB(255, 10, 25, 12), Colors.black],
+            ),
+          ),
+          child: Stack(
+            clipBehavior: Clip.antiAlias, 
+            children: [
+              for (int i = 0; i < 7; i++) 
+                _buildIndependentSlotFromBottom(i, panggungHeight),
+            ],
+          ),
+        );
+      }
+    );
+  }
+
+  Widget _buildIndependentSlotFromBottom(int slot, double panggungHeight) {
+    final item = _dataList[_slotIndices[slot] % _dataList.length];
+    String displayName = "${item['nama']?.toUpperCase() ?? ''} (${item['angkatan']})";
+    
+    // --- KOMPOSISI BARU: TEKAN KE BAWAH ---
+    
+    // 1. Rapatkan jarak antar baris (dari 55 jadi 40)
+    const double slotStep = 40.0; 
+    
+    // 2. Turunkan titik awal (dari 15 jadi 10) agar mepet ke label bawah
+    const double startingBottom = 10.0; 
+
+    // 3. Hitung posisi:
+    // Slot 0 = 10px
+    // Slot 6 = 10 + (6 * 40) = 250px.
+    // Jika tinggi panggung 450px, maka ada sisa 200px (KOSONG) di bagian atas.
+    // Ini jarak yang sangat jauh, mustahil teksnya masih berani lewat di belakang logo.
+    double bottomPos = startingBottom + (slot * slotStep);
+    
+    // Variasi X yang lebih rapi
+    double randomX = 20.0 + (slot * 5.0); // Pola tangga miring sedikit
+
+    return AnimatedPositioned(
+      duration: Duration(milliseconds: 500 + (slot * 100)),
+      curve: Curves.easeInOut,
+      bottom: bottomPos, 
+      left: randomX,
+      right: 20,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        child: Opacity(
+          key: ValueKey("alumni_item_fix_${slot}_${_slotIndices[slot]}"),
+          opacity: 0.3 + (slot * 0.1), // Slot atas lebih pudar, bawah lebih tegas
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.poppins(
+                  color: _getGlitchedColor(slot),
+                  fontSize: 13, // Kecilkan sedikit agar elegan
+                  fontWeight: FontWeight.w800,
+                  height: 1.0,
+                  shadows: [const Shadow(color: Colors.black, blurRadius: 5)],
+                ),
+              ),
+              Text(
+                "ASAL: ${item['kota']?.toUpperCase() ?? 'ALUMNI'}",
+                style: GoogleFonts.poppins(
+                  color: Colors.white10, // Sangat tipis saja
+                  fontSize: 7, 
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Color _getGlitchedColor(int slot) {
+    // Pakai iapimHypnotGold yang sudah global
+    final List<Color> colors = [
+      iapimHypnotGold, 
+      Colors.white, 
+      const Color(0xFFAD8D32), 
+      const Color(0xFFE5E4E2),
+    ];
+    return colors[_random.nextInt(colors.length)];
+  }
+
+  Widget _buildGradientOverlay() => Container(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.transparent, Colors.black.withOpacity(0.9)]
+      )
+    )
+  );
+
+  Widget _buildBottomText(String title, String sub) => Positioned(
+    bottom: 30, 
+    left: 20, 
+    right: 20, 
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, 
+      children: [
+        Text(
+          title, 
+          style: GoogleFonts.poppins(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, height: 1.1), 
+          maxLines: 2, 
+          overflow: TextOverflow.ellipsis
+        ),
+        const SizedBox(height: 4),
+        Text(sub, style: GoogleFonts.poppins(color: Colors.white60, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+      ]
+    )
+  );
+
+  Widget _buildEmptyState() => const Center(child: Text("...", style: TextStyle(color: Colors.white24)));
+}

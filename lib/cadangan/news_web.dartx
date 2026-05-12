@@ -1,0 +1,466 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'dart:ui_web' as ui; 
+import 'package:web/web.dart' as web; 
+import 'package:visibility_detector/visibility_detector.dart'; 
+import 'package:url_launcher/url_launcher.dart'; 
+import '../../models/news_model.dart';
+import '../news_detail_page.dart';
+
+// --- 1. MEDIA HELPER ---
+class MediaHelper {
+  static String? getYoutubeId(String? url) {
+    if (url == null || url.isEmpty) return null;
+    if (!url.contains("youtube.com") && !url.contains("youtu.be")) return null;
+    final regex = RegExp(
+      r'^.*((youtu.be\/)|(v\/)|(\/u\/\w\/)|(embed\/)|(watch\?))\??v?=?([^#&?]*).*',
+    );
+    final match = regex.firstMatch(url);
+    return (match != null && match.group(7)!.length == 11) ? match.group(7) : null;
+  }
+
+  static String getThumbnail(String url) {
+    final videoId = getYoutubeId(url);
+    return videoId != null 
+        ? "https://img.youtube.com/vi/$videoId/maxresdefault.jpg" 
+        : url;
+  }
+
+  static String getEmbedAutoplayUrl(String url) {
+    final videoId = getYoutubeId(url);
+    return "https://www.youtube.com/embed/$videoId?autoplay=1&mute=1&controls=1&loop=1&playlist=$videoId&rel=0&modestbranding=1&enablejsapi=1";
+  }
+}
+
+class NewsWeb extends StatefulWidget {
+  final User? user;
+  final VoidCallback? onBack;
+
+  const NewsWeb({super.key, this.user, this.onBack});
+
+  @override
+  State<NewsWeb> createState() => _NewsWebState();
+}
+
+class _NewsWebState extends State<NewsWeb> {
+  final _supabase = Supabase.instance.client;
+  late TextEditingController _searchController;
+  
+  bool _isLoading = true;
+  List<News> _allNews = [];
+  List<News> _filteredNews = [];
+  List<Map<String, dynamic>> _headerSponsors = [];
+  List<Map<String, dynamic>> _footerSponsors = [];
+  
+  bool _isSearching = false;
+  bool _isPageVisible = true; 
+
+  static const Color midnightEmerald = Color.fromARGB(255, 10, 99, 71);
+  static const Color ivoryWhite = Color(0xFFF9F9F7);
+  static const Color brushedGold = Color(0xFFD4AF37);
+  static const Color deepBlack = Color(0xFF1A1A1A);
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController();
+    _fetchData();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchData() async {
+    try {
+      // Fetch News & Filter null/empty
+      final newsData = await _supabase.from('news').select().order('created_at', ascending: false);
+      final newsList = (newsData as List)
+          .map((e) => News.fromMap(e))
+          .where((n) => n.title.isNotEmpty && n.imageUrl != null && n.imageUrl!.isNotEmpty)
+          .toList();
+      
+      // Fetch Sponsors & Filter null/empty
+      final sponsorData = await _supabase
+          .from('app_sponsors')
+          .select()
+          .eq('is_active', true)
+          .order('priority', ascending: true);
+      
+      final List<Map<String, dynamic>> allSponsors = (sponsorData as List)
+          .cast<Map<String, dynamic>>()
+          .where((s) => s['logo_url'] != null && s['logo_url'].toString().trim().isNotEmpty)
+          .toList();
+
+      // Register Video Iframes
+      for (var news in newsList) {
+        final videoId = MediaHelper.getYoutubeId(news.imageUrl);
+        if (videoId != null) {
+          _registerVideoIframe(videoId, news.imageUrl!);
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _allNews = newsList;
+        _filteredNews = newsList;
+        _headerSponsors = allSponsors.where((s) => s['position'] == 'header').toList();
+        _footerSponsors = allSponsors.where((s) => s['position'] == 'footer').toList();
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _registerVideoIframe(String videoId, String url) {
+    // ignore: undefined_prefixed_name
+    ui.platformViewRegistry.registerViewFactory(
+      'youtube-hero-$videoId',
+      (int viewId) {
+        final iframe = web.HTMLIFrameElement()
+          ..src = MediaHelper.getEmbedAutoplayUrl(url)
+          ..style.border = 'none'
+          ..width = '100%'
+          ..height = '100%'
+          ..allow = "autoplay; encrypted-media; picture-in-picture";
+        return iframe;
+      },
+    );
+  }
+
+  void _launchUrl(String? url) async {
+    if (url == null || url.isEmpty) return;
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) await launchUrl(uri);
+  }
+
+  void _performSearch(String query) {
+    setState(() {
+      if (query.isEmpty) {
+        _isSearching = false;
+        _filteredNews = _allNews;
+      } else {
+        _isSearching = true;
+        final searchLower = query.toLowerCase().trim();
+        _filteredNews = _allNews.where((news) {
+          return news.title.toLowerCase().contains(searchLower) || 
+                 news.category.toLowerCase().contains(searchLower);
+        }).toList();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return VisibilityDetector(
+      key: const Key('news-web-visibility-key'),
+      onVisibilityChanged: (info) {
+        bool visible = info.visibleFraction > 0.5;
+        if (mounted && _isPageVisible != visible) {
+          setState(() => _isPageVisible = visible);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: _isLoading
+            ? const Center(child: CircularProgressIndicator(color: midnightEmerald))
+            : CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(child: _buildWebHeader()),
+                  if (_isSearching)
+                    _buildSearchResultsGrid()
+                  else ...[
+                    SliverToBoxAdapter(child: _buildHeroSection()),
+                    SliverToBoxAdapter(child: _buildCategorySection("berita umum", "BERITA UMUM")),
+                    SliverToBoxAdapter(child: _buildCategorySection("pengumuman", "PENGUMUMAN")),
+                    SliverToBoxAdapter(child: _buildCategorySection("kolom opini", "KOLOM OPINI")),
+                    SliverToBoxAdapter(child: _buildFooterSponsors()),
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 100)),
+                ],
+              ),
+      ),
+    );
+  }
+
+  // --- HEADER WITH LOGO, ADS, SEARCH ---
+  Widget _buildWebHeader() {
+    return Container(
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.black12))),
+      padding: const EdgeInsets.symmetric(horizontal: 100, vertical: 20),
+      child: Row(
+        children: [
+          InkWell(
+            onTap: widget.onBack,
+            child: Row(children: [
+              const Icon(Icons.arrow_back_ios_new, color: midnightEmerald, size: 20),
+              const SizedBox(width: 20),
+              Image.asset('assets/image/logoiapim.png', height: 70, errorBuilder: (_,__,___) => const Icon(Icons.account_balance, size: 40)),
+              const SizedBox(width: 15),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text("PORTAL BERITA", style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey[600])),
+                Text("IAPIM", style: GoogleFonts.poppins(fontSize: 28, fontWeight: FontWeight.w900, color: deepBlack, height: 1.0)),
+              ]),
+            ]),
+          ),
+          // HEADER AD
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: _headerSponsors.isNotEmpty 
+                ? _buildHeaderAd(_headerSponsors.first)
+                : const SizedBox(),
+            ),
+          ),
+          _buildSearchField(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderAd(Map<String, dynamic> sponsor) {
+    final String? logoUrl = sponsor['logo_url'];
+    if (logoUrl == null || logoUrl.isEmpty) return const SizedBox();
+    return InkWell(
+      onTap: () => _launchUrl(sponsor['link_url']),
+      child: Container(
+        height: 140,
+        alignment: Alignment.center,
+        child: Image.network(
+          logoUrl,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const SizedBox(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchField() {
+    return Container(
+      width: 280, height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 15),
+      decoration: BoxDecoration(color: ivoryWhite, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12)),
+      child: Row(children: [
+        const Icon(Icons.search, color: midnightEmerald, size: 18),
+        const SizedBox(width: 10),
+        Expanded(child: TextField(
+          controller: _searchController,
+          onChanged: _performSearch,
+          style: const TextStyle(fontSize: 14),
+          decoration: const InputDecoration(hintText: "Cari berita...", border: InputBorder.none, isDense: true),
+        )),
+      ]),
+    );
+  }
+
+  // --- HERO SECTION WITH VIEW ALL ---
+  Widget _buildHeroSection() {
+    final mainNews = _allNews.where((n) => n.category.toLowerCase().trim() == "berita utama").toList();
+    final displayMain = mainNews.isNotEmpty ? mainNews : _allNews.take(3).toList();
+
+    return Container(
+      // MENGURANGI PADDING: Dari 40 menjadi 10 untuk atas-bawah
+      padding: const EdgeInsets.symmetric(horizontal: 100, vertical: 10), 
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text("BERITA UTAMA", style: GoogleFonts.poppins(fontWeight: FontWeight.w900, fontSize: 16)),
+          TextButton(onPressed: () => _performSearch("berita utama"), child: const Text("View all »", style: TextStyle(color: midnightEmerald))),
+        ]),
+        const Divider(thickness: 1, color: Colors.black),
+        
+        // MENGURANGI JARAK: Dari 30 menjadi 15 agar konten naik ke atas
+        const SizedBox(height: 15), 
+        
+        IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(flex: 1, child: Column(children: [
+              _buildSideCard(displayMain.length > 1 ? displayMain[1] : null),
+              // JARAK ANTAR KARTU KIRI: Dari 40 menjadi 20
+              const Divider(height: 20), 
+              _buildSideCard(displayMain.length > 2 ? displayMain[2] : null),
+            ])),
+            const VerticalDivider(width: 60, indent: 10, endIndent: 10),
+            Expanded(flex: 2, child: _buildMainHeadline(displayMain.isNotEmpty ? displayMain[0] : null)),
+            const VerticalDivider(width: 60, indent: 10, endIndent: 10),
+            Expanded(flex: 1, child: _buildLatestColumn()),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildMainHeadline(News? news) {
+    if (news == null) return const SizedBox();
+    return Column(children: [
+      AspectRatio(
+        aspectRatio: 16 / 9,
+        child: _buildMediaWrapper(news.imageUrl, isHero: true),
+      ),
+      const SizedBox(height: 20),
+      InkWell(
+        onTap: () => _openDetail(news),
+        child: Column(children: [
+          Text(news.category.toUpperCase(), style: GoogleFonts.poppins(color: brushedGold, fontWeight: FontWeight.bold, fontSize: 12)),
+          const SizedBox(height: 10),
+          Text(news.title, textAlign: TextAlign.center, style: GoogleFonts.poppins(fontSize: 28, fontWeight: FontWeight.bold, height: 1.2)),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _buildSideCard(News? news) {
+    if (news == null) return const SizedBox();
+    return InkWell(
+      onTap: () => _openDetail(news), 
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AspectRatio(aspectRatio: 16 / 9, child: _buildMediaWrapper(news.imageUrl)),
+        const SizedBox(height: 10),
+        Text(news.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 15)),
+      ])
+    );
+  }
+
+  // --- LATEST & CATEGORIES ---
+  Widget _buildLatestColumn() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text("TERBARU", style: GoogleFonts.poppins(fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+      const SizedBox(height: 15),
+      ..._allNews.take(5).map((n) => _buildLatestItem(n)).toList(),
+    ]);
+  }
+
+  Widget _buildLatestItem(News news) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 15),
+      child: InkWell(
+        onTap: () => _openDetail(news),
+        child: Row(children: [
+          Expanded(child: Text(news.title, maxLines: 2, style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 13))),
+          const SizedBox(width: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Image.network(MediaHelper.getThumbnail(news.imageUrl ?? ""), width: 50, height: 50, fit: BoxFit.cover, errorBuilder: (_,__,___) => Container(color: ivoryWhite, width: 50, height: 50)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _buildCategorySection(String dbCategory, String title) {
+    final newsInCategory = _allNews.where((n) => n.category.toLowerCase().trim() == dbCategory).take(4).toList();
+    if (newsInCategory.isEmpty) return const SizedBox();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 100, vertical: 20),
+      child: Column(children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(title, style: GoogleFonts.poppins(fontWeight: FontWeight.w900, fontSize: 16)),
+          TextButton(onPressed: () => _performSearch(dbCategory), child: const Text("View all »", style: TextStyle(color: midnightEmerald))),
+        ]),
+        const Divider(color: Colors.black),
+        const SizedBox(height: 20),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: newsInCategory.map((n) => Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: _buildStandardCard(n)))).toList()
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildStandardCard(News? news) {
+    if (news == null) return const SizedBox();
+    return InkWell(
+      onTap: () => _openDetail(news),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AspectRatio(aspectRatio: 16 / 9, child: _buildMediaWrapper(news.imageUrl)),
+        const SizedBox(height: 15),
+        Text(news.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 16)),
+        const SizedBox(height: 10),
+        Text(news.content, maxLines: 3, overflow: TextOverflow.ellipsis, style: GoogleFonts.poppins(fontSize: 12, color: Colors.black54)),
+      ]),
+    );
+  }
+
+  // --- FOOTER SPONSORS ---
+  Widget _buildFooterSponsors() {
+    if (_footerSponsors.isEmpty) return const SizedBox();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 100, vertical: 60),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text("Sponsor partners", style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey, letterSpacing: 1.2)),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 40,
+            runSpacing: 20,
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: _footerSponsors.map((s) => InkWell(
+              onTap: () => _launchUrl(s['link_url']),
+              child: Opacity(
+                opacity: 0.7,
+                child: Image.network(
+                  s['logo_url'], 
+                  height: 80, 
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
+                ),
+              ),
+            )).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchResultsGrid() {
+    return SliverPadding(
+      padding: const EdgeInsets.all(100),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisSpacing: 30, crossAxisSpacing: 20, mainAxisExtent: 350),
+        delegate: SliverChildBuilderDelegate((context, i) => _buildStandardCard(_filteredNews[i]), childCount: _filteredNews.length),
+      ),
+    );
+  }
+
+  // --- CORE MEDIA RENDERER ---
+  Widget _buildMediaWrapper(String? url, {bool isHero = false}) {
+    if (url == null || url.trim().isEmpty) return Container(color: ivoryWhite);
+    final videoId = MediaHelper.getYoutubeId(url);
+
+    if (isHero && videoId != null) {
+      if (!_isPageVisible) {
+        return Image.network(
+          "https://img.youtube.com/vi/$videoId/maxresdefault.jpg", 
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Container(color: Colors.black),
+        );
+      }
+      return SizedBox(
+        key: ValueKey('iframe-$videoId'),
+        child: HtmlElementView(viewType: 'youtube-hero-$videoId'),
+      );
+    }
+
+    final displayUrl = videoId != null ? "https://img.youtube.com/vi/$videoId/maxresdefault.jpg" : url;
+    return Image.network(
+      displayUrl, 
+      fit: BoxFit.cover, 
+      errorBuilder: (context, error, stackTrace) => Container(
+        color: ivoryWhite,
+        child: const Center(child: Icon(Icons.broken_image, color: Colors.black12)),
+      ),
+    );
+  }
+
+  Future<void> _openDetail(News news) async {
+    setState(() => _isPageVisible = false);
+    await Navigator.push(context, MaterialPageRoute(builder: (context) => NewsDetailPage(news: news)));
+    if (mounted) setState(() => _isPageVisible = true);
+  }
+}

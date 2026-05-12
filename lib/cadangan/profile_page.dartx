@@ -1,0 +1,361 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../models/alumni_model.dart';
+import 'login_page.dart';
+
+class ProfilePage extends StatefulWidget {
+  final User? user;
+  final VoidCallback? onLogoutSuccess;
+
+  const ProfilePage({
+    super.key,
+    this.user,
+    this.onLogoutSuccess,
+  });
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  final _supabase = Supabase.instance.client;
+  bool _isLoading = false;
+  Alumni? _alumni;
+
+  static const Color midnightEmerald = Color(0xFF0A2A22);
+  static const Color brushedGold = Color(0xFFD4AF37);
+
+  final List<String> _kategoriList = [
+    "Politics", "Public Sector", "Corporate & Industry", 
+    "Commerce", "Agro-Marine", "Tech & Digital", 
+    "Infrastructure", "Education", "Professional Services"
+  ];
+  String? _selectedKategori;
+
+  // Controllers
+  final _namaController = TextEditingController();
+  final _gelarController = TextEditingController();
+  final _panggilanController = TextEditingController();
+  final _waController = TextEditingController();
+  final _angkatanController = TextEditingController();
+  final _masukThnController = TextEditingController();
+  final _kabAsalController = TextEditingController();
+  final _profesiController = TextEditingController();
+  final _lembagaController = TextEditingController();
+  final _hobiController = TextEditingController();
+  final _alamatController = TextEditingController();
+  final _kotaController = TextEditingController();
+  final _negaraController = TextEditingController();
+  final _captionController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.user != null) {
+      _fetchInitialData();
+    }
+  }
+
+  // --- SOLUASI AUTO REFRESH ---
+  @override
+  void didUpdateWidget(covariant ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Jika sebelumnya user null, sekarang ada (setelah login), atau ID user berubah
+    if (widget.user?.id != oldWidget.user?.id && widget.user != null) {
+      _fetchInitialData();
+    } 
+    // Jika user logout (menjadi null), bersihkan data
+    else if (widget.user == null && oldWidget.user != null) {
+      setState(() {
+        _alumni = null;
+        _clearForm();
+      });
+    }
+  }
+
+  void _clearForm() {
+    _namaController.clear();
+    _gelarController.clear();
+    _panggilanController.clear();
+    _waController.clear();
+    _angkatanController.clear();
+    _masukThnController.clear();
+    _kabAsalController.clear();
+    _profesiController.clear();
+    _lembagaController.clear();
+    _hobiController.clear();
+    _alamatController.clear();
+    _kotaController.clear();
+    _negaraController.clear();
+    _captionController.clear();
+    _selectedKategori = null;
+  }
+
+  Future<void> _fetchInitialData() async {
+    final currentUser = widget.user;
+    if (currentUser == null) return;
+
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      final data = await _supabase
+          .from('alumni')
+          .select()
+          .eq('user_id', currentUser.id)
+          .maybeSingle();
+      
+      if (data != null && mounted) {
+        setState(() {
+          _alumni = Alumni.fromMap(data);
+          _fillFormWithExistingData();
+        });
+      }
+    } catch (e) {
+      debugPrint("Error Fetch Profile: $e");
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _fillFormWithExistingData() {
+    if (_alumni == null) return;
+    _namaController.text = _alumni!.nama;
+    _gelarController.text = _alumni!.gelar ?? '';
+    _panggilanController.text = _alumni!.panggilan ?? '';
+    _waController.text = _alumni!.whatsapp ?? '';
+    _angkatanController.text = _alumni!.angkatan?.toString() ?? '';
+    _masukThnController.text = _alumni!.masukthn?.toString() ?? '';
+    _kabAsalController.text = _alumni!.kabupatenasal ?? '';
+    _profesiController.text = _alumni!.profesi ?? '';
+    _lembagaController.text = _alumni!.lembaga ?? '';
+    _hobiController.text = _alumni!.hobi ?? '';
+    _alamatController.text = _alumni!.alamat ?? '';
+    _kotaController.text = _alumni!.kota ?? '';
+    _negaraController.text = _alumni!.negara ?? '';
+    _captionController.text = _alumni!.caption ?? '';
+
+    if (_kategoriList.contains(_alumni!.kategoriprofesi)) {
+      _selectedKategori = _alumni!.kategoriprofesi;
+    }
+  }
+
+  Future<void> _updateProfile() async {
+    if (_alumni == null) return;
+    setState(() => _isLoading = true);
+
+    try {
+      final updateData = {
+        'nama': _namaController.text.trim(),
+        'gelar': _gelarController.text.trim().isEmpty ? null : _gelarController.text.trim(),
+        'panggilan': _panggilanController.text.trim().isEmpty ? null : _panggilanController.text.trim(),
+        'whatsapp': _waController.text.trim().isEmpty ? null : _waController.text.trim(),
+        'angkatan': int.tryParse(_angkatanController.text),
+        'masukthn': int.tryParse(_masukThnController.text),
+        'kabupatenasal': _kabAsalController.text.trim().isEmpty ? null : _kabAsalController.text.trim(),
+        'kategoriprofesi': _selectedKategori,
+        'profesi': _profesiController.text.trim().isEmpty ? null : _profesiController.text.trim(),
+        'lembaga': _lembagaController.text.trim().isEmpty ? null : _lembagaController.text.trim(),
+        'hobi': _hobiController.text.trim().isEmpty ? null : _hobiController.text.trim(),
+        'alamat': _alamatController.text.trim().isEmpty ? null : _alamatController.text.trim(),
+        'kota': _kotaController.text.trim().isEmpty ? null : _kotaController.text.trim(),
+        'negara': _negaraController.text.trim().isEmpty ? null : _negaraController.text.trim(),
+        'caption': _captionController.text.trim().isEmpty ? null : _captionController.text.trim(),
+      };
+
+      await _supabase.from('alumni').update(updateData).eq('id', _alumni!.id);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Profil Berhasil Diperbarui"), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      _showError("Gagal update profil.");
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.user == null) return _buildGuestView();
+    
+    // Gunakan Scaffold agar indikator loading terlihat bagus
+    if (_isLoading) {
+      return const Scaffold(
+        backgroundColor: midnightEmerald,
+        body: Center(child: CircularProgressIndicator(color: brushedGold)),
+      );
+    }
+
+    bool isEditable = _alumni?.alumniState?.toLowerCase() == 'yes';
+
+    return Scaffold(
+      backgroundColor: midnightEmerald,
+      appBar: AppBar(
+        title: const Text("PROFIL ALUMNI", style: TextStyle(color: brushedGold, fontWeight: FontWeight.bold, fontSize: 16)),
+        backgroundColor: midnightEmerald,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout, color: brushedGold),
+            onPressed: widget.onLogoutSuccess,
+          )
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        child: Column(
+          children: [
+            _buildSectionTitle("IDENTITAS DASAR"),
+            _buildTextField(_namaController, "Nama Lengkap", Icons.person, isEditable),
+            _buildTextField(_gelarController, "Gelar Akademik", Icons.school, isEditable),
+            _buildTextField(_panggilanController, "Nama Panggilan", Icons.badge, isEditable),
+            _buildTextField(_waController, "No. WhatsApp", Icons.phone, isEditable),
+            
+            _buildSectionTitle("RIWAYAT SANTRI"),
+            Row(
+              children: [
+                Expanded(child: _buildTextField(_angkatanController, "Angkatan", Icons.group, isEditable, isNumber: true)),
+                const SizedBox(width: 10),
+                Expanded(child: _buildTextField(_masukThnController, "Thn Masuk", Icons.calendar_today, isEditable, isNumber: true)),
+              ],
+            ),
+            _buildTextField(_kabAsalController, "Asal Kota Saat Santri", Icons.location_city, isEditable),
+
+            _buildSectionTitle("PROFESI & MINAT"),
+            _buildDropdownKategori(isEditable),
+            const SizedBox(height: 12),
+            _buildTextField(_profesiController, "Profesi Spesifik", Icons.work_history, isEditable),
+            _buildTextField(_lembagaController, "Lembaga / Instansi", Icons.business, isEditable),
+            _buildTextField(_hobiController, "Hobi", Icons.interests, isEditable),
+
+            _buildSectionTitle("DOMISILI & SOSIAL"),
+            _buildTextField(_alamatController, "Alamat Lengkap", Icons.home, isEditable),
+            _buildTextField(_kotaController, "Kota", Icons.map, isEditable),
+            _buildTextField(_negaraController, "Negara", Icons.public, isEditable),
+            _buildTextField(_captionController, "Bio / Caption Singkat", Icons.format_quote, isEditable),
+
+            const SizedBox(height: 30),
+            ElevatedButton(
+              onPressed: isEditable ? _updateProfile : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: brushedGold,
+                disabledBackgroundColor: Colors.white10,
+                minimumSize: const Size(double.infinity, 55),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Text(
+                isEditable ? "SIMPAN PERUBAHAN" : "MENUNGGU VERIFIKASI",
+                style: TextStyle(color: isEditable ? midnightEmerald : Colors.white24, fontWeight: FontWeight.bold),
+              ),
+            ),
+            const SizedBox(height: 30),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // --- Widget Helper (Sama seperti kode Anda) ---
+  Widget _buildDropdownKategori(bool enabled) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: enabled ? Colors.white10 : Colors.transparent),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _selectedKategori,
+          hint: const Text("Pilih Kategori Profesi", style: TextStyle(color: Colors.white24, fontSize: 13)),
+          dropdownColor: midnightEmerald,
+          isExpanded: true,
+          style: TextStyle(color: enabled ? Colors.white : Colors.white38, fontSize: 13),
+          items: _kategoriList.map((String value) {
+            return DropdownMenuItem<String>(value: value, child: Text(value));
+          }).toList(),
+          onChanged: enabled ? (val) => setState(() => _selectedKategori = val) : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTextField(TextEditingController controller, String label, IconData icon, bool enabled, {bool isNumber = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: controller,
+        enabled: enabled,
+        keyboardType: isNumber ? TextInputType.number : TextInputType.text,
+        style: TextStyle(color: enabled ? Colors.white : Colors.white38, fontSize: 13),
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+          prefixIcon: Icon(icon, color: enabled ? brushedGold : Colors.white10, size: 18),
+          filled: true,
+          fillColor: Colors.white.withOpacity(0.05),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+          contentPadding: const EdgeInsets.symmetric(vertical: 15),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle(String title) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.only(top: 25, bottom: 10),
+      child: Text(title, style: const TextStyle(color: brushedGold, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+    );
+  }
+
+  void _showError(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.redAccent));
+  }
+
+  Widget _buildGuestView() {
+    return Scaffold(
+      backgroundColor: midnightEmerald,
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.lock_outline, color: brushedGold, size: 60),
+            const SizedBox(height: 20),
+            const Text("Silakan login untuk melihat profil", style: TextStyle(color: Colors.white70)),
+            const SizedBox(height: 30),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: brushedGold, padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15)),
+              onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (context) => const LoginPage()));
+                // Tambahan: jika kembali dari login page, coba fetch data jika user sudah terdeteksi
+                if (widget.user != null) _fetchInitialData();
+              },
+              child: const Text("LOGIN", style: TextStyle(color: midnightEmerald, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _namaController.dispose();
+    _gelarController.dispose();
+    _panggilanController.dispose();
+    _waController.dispose();
+    _angkatanController.dispose();
+    _masukThnController.dispose();
+    _kabAsalController.dispose();
+    _profesiController.dispose();
+    _lembagaController.dispose();
+    _hobiController.dispose();
+    _alamatController.dispose();
+    _kotaController.dispose();
+    _negaraController.dispose();
+    _captionController.dispose();
+    super.dispose();
+  }
+}
